@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-title" content="听书">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>听书</title>
+<meta name="claude:search" content="手机浏览器里的离线电子书朗读器：导入 TXT 或 EPUB，用内置的开源中文神经网络女声逐句读原文，当前句高亮，点哪句从哪句读，锁屏后也尽量接着播。声音模型第一次下载后存在手机里，不用注册、不联网也能合成。类似有声书、听书 App、文字转语音阅读器。">
+<style>
+:root{--bg:#f6f1e7;--card:#fffaf0;--ink:#2b2620;--mute:#8a7f70;--line:#e4dccb;--acc:#b5532a;--hl:#f6d9b8;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1916;--card:#25221e;--ink:#ece4d6;--mute:#9a8f80;--line:#38332c;--acc:#e08a5a;--hl:#5a3a22}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 150px) env(safe-area-inset-left)}
+button,select,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 14px;display:flex;gap:8px;align-items:center}
+header h1{font-size:17px;margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 12px;cursor:pointer}
+.btn.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+.btn:disabled{opacity:.5}
+</style>
+<header>
+  <h1 id="bookTitle">听书</h1>
+  <button class="btn" id="tocBtn" hidden>目录</button>
+  <button class="btn" id="voiceBtn">声音</button>
+  <label class="btn pri" for="file">打开书</label>
+  <input type="file" id="file" accept=".txt,.epub,text/plain,application/epub+zip" hidden>
+</header>
+
+<style>
+.wrap{max-width:720px;margin:0 auto;padding:16px}
+.welcome{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.welcome h2{margin:0 0 6px;font-size:19px}.welcome p{margin:6px 0;color:var(--mute)}
+.welcome textarea{width:100%;min-height:110px;margin-top:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:10px;font:inherit}
+.engine{margin-top:14px;padding:12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:14px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+.tip{font-size:13px;color:var(--mute);margin-top:12px;border-left:3px solid var(--acc);padding-left:10px}
+#reader h2.ch{font-size:20px;margin:6px 0 14px}
+#reader p{margin:0 0 .9em;font-size:18px;line-height:1.85;text-indent:2em}
+#reader span.s{cursor:pointer;border-radius:4px;transition:background .2s}
+#reader span.s.on{background:var(--hl)}
+.chnav{display:flex;justify-content:space-between;margin:24px 0}
+</style>
+<main class="wrap">
+  <section class="welcome" id="welcome">
+    <h2>把电子书变成有人声的有声书</h2>
+    <p>点右上角「打开书」选 TXT 或 EPUB（GBK 编码的中文 TXT 也能认），或者把文字粘贴到下面。逐字读原文，不改写、不总结；点任意一句就从那句开始读。</p>
+    <textarea id="paste" placeholder="也可以在这里粘贴一段文字……"></textarea>
+    <button class="btn pri" id="pasteGo" style="margin-top:8px">朗读粘贴的文字</button>
+    <div class="engine">
+      <div id="engStatus">准备加载内置的离线人声……</div>
+      <div class="bar"><i id="engBar"></i></div>
+    </div>
+    <div class="tip">声音在你手机上本地合成，不用注册、不收费。点右上角「声音」可以在 4 个开源声音、280 多个音色里挑选和试听。每个声音第一次用要下载 120–170MB（建议连 Wi-Fi），之后存在手机里。声音模型来自开源项目 sherpa-onnx，仅供个人听书使用。</div>
+  </section>
+  <article id="reader" hidden></article>
+</main>
+
+<style>
+.player{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+.player .row{max-width:720px;margin:0 auto;display:flex;align-items:center;gap:10px}
+.player .info{font-size:13px;color:var(--mute);max-width:720px;margin:0 auto 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.play{width:56px;height:56px;border-radius:50%;border:0;background:var(--acc);color:#fff;font-size:22px;cursor:pointer;flex:none}
+.play:disabled{opacity:.5}
+.sm{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--bg);cursor:pointer;flex:none}
+.rate{flex:1;display:flex;flex-direction:column;font-size:12px;color:var(--mute)}
+.rate input{width:100%;accent-color:var(--acc)}
+</style>
+<div class="player">
+  <div class="info" id="info">还没有打开书</div>
+  <div class="row">
+    <button class="sm" id="prev" aria-label="上一句">⏮</button>
+    <button class="play" id="play" aria-label="播放">▶</button>
+    <button class="sm" id="next" aria-label="下一句">⏭</button>
+    <label class="rate">语速 <span id="rateV">1.0×</span><input type="range" id="rate" min="0.6" max="2" step="0.05" value="1"></label>
+    <button class="sm" id="sleep" aria-label="定时">⏾</button>
+  </div>
+  <audio id="au" playsinline preload="auto"></audio>
+</div>
+
+<style>
+.sheet{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.4);display:flex;align-items:flex-end;justify-content:center}
+.sheet[hidden]{display:none}
+.panel{background:var(--card);width:100%;max-width:720px;max-height:80vh;overflow:auto;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+.panel h3{margin:0 0 10px;font-size:17px;display:flex;justify-content:space-between;align-items:center}
+.vlist label{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer}
+.toc a{display:block;padding:10px 4px;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none}
+.toc a.cur{color:var(--acc);font-weight:600}
+</style>
+<style>
+.pack{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.pack.cur{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.pack b{font-size:16px}.pack small{display:block;color:var(--mute);margin:4px 0 8px}
+.tag{font-size:11px;border-radius:6px;padding:1px 6px;margin-left:6px;background:var(--line)}
+.tag.fast{background:#2f7d4f;color:#fff}.tag.slow{background:#b5852a;color:#fff}
+.pack .acts{display:flex;gap:8px;flex-wrap:wrap}
+.spk{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:6px;margin-top:10px;max-height:240px;overflow:auto}
+.spk button{padding:6px 4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:pointer;font-size:13px}
+.spk button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.spk h4{grid-column:1/-1;margin:6px 0 0;font-size:13px;color:var(--mute);font-weight:500}
+</style>
+<div class="sheet" id="voiceSheet" hidden><div class="panel">
+  <h3>选择声音 <button class="btn" data-close>完成</button></h3>
+  <div class="tip" style="margin:0 0 12px">点音色会马上试听一句。合成慢的声音（Kokoro、凡尘）边合成边读会卡，先用下面的「提前合成」备好再听就不卡了。</div>
+  <div id="packList"></div>
+</div></div>
+<div class="sheet" id="tocSheet" hidden><div class="panel">
+  <h3>目录 <button class="btn" data-close>关闭</button></h3>
+  <div class="toc" id="toc"></div>
+</div></div>
+<div class="sheet" id="sleepSheet" hidden><div class="panel">
+  <h3>定时关闭 <button class="btn" data-close>关闭</button></h3>
+  <div class="vlist" id="sleepList"></div>
+</div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), au=$('au');
+const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let book=null, chIdx=0, sIdx=0, sentences=[], playing=false, sleepAt=null, sleepTimer=null;
+let settings=store.get('tsx_settings',{rate:1});
+$('rate').value=settings.rate; showRate();
+
+/* ---------- 离线语音引擎（多引擎 + 提前合成存手机） ---------- */
+const range=(a,b)=>Array.from({length:b-a+1},(_,i)=>a+i);
+const PACKS=[
+  {id:'baker',name:'标贝女声',tag:['合成快','fast'],mb:125,desc:'标准普通话女声，吐字清楚。1 个音色。',groups:[{t:'',list:[[0,'默认']]}]},
+  {id:'matcha-zh-en',name:'中英女声',tag:['合成快','fast'],mb:125,desc:'普通话女声，书里夹英文单词时读得更好。1 个音色。',groups:[{t:'',list:[[0,'默认']]}]},
+  {id:'kokoro',name:'Kokoro 中文',tag:['合成慢','slow'],mb:168,desc:'Kokoro v1.1 中文模型，听感最自然。100 个音色（55 女、45 男）。合成比朗读慢，建议先用「提前合成」备好再听。',
+    groups:[{t:'女声',list:range(3,57).map((s,i)=>[s,'女声 '+(i+1)])},{t:'男声',list:range(58,102).map((s,i)=>[s,'男声 '+(i+1)])}]},
+  {id:'fanchen',name:'凡尘多音色',tag:['合成偏慢','slow'],mb:118,desc:'VITS 中文模型，187 个音色，男女老少都有，音质参差。合成比朗读慢，建议先用「提前合成」。',
+    groups:[{t:'',list:range(0,186).map(s=>[s,'音色 '+(s+1)])}]},
+];
+const packOf=id=>PACKS.find(p=>p.id===id)||PACKS[0];
+if(!settings.pack||!PACKS.some(p=>p.id===settings.pack))settings.pack='baker';
+settings.sids=settings.sids||{};
+if(settings.turbo==null)settings.turbo=(navigator.hardwareConcurrency||2)>=4;
+const curSid=()=>settings.sids[settings.pack]!=null?settings.sids[settings.pack]:packOf(settings.pack).groups[0].list[0][0];
+const isSlow=()=>packOf(settings.pack).tag[1]==='slow';
+let downloaded=store.get('tsx_downloaded',{});
+
+/* 合成好的声音存进 IndexedDB：键 = 书|声音|音色|章|句 */
+let adb=null;
+function audioDb(){if(adb)return adb;adb=new Promise(res=>{try{const r=indexedDB.open('tingshu-audio-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}});return adb}
+const SEP='\u0001';
+const pkey=(c,s,sid)=>[book.key,settings.pack,sid,c,s].join(SEP);
+const pprefix=sid=>[book.key,settings.pack,sid].join(SEP)+SEP;
+async function aGet(k){const db=await audioDb();if(!db)return null;return new Promise(r=>{try{const q=db.transaction('a').objectStore('a').get(k);q.onsuccess=()=>r(q.result||null);q.onerror=()=>r(null)}catch(e){r(null)}})}
+async function aPut(k,v){const db=await audioDb();if(!db)return false;return new Promise(r=>{try{const t=db.transaction('a','readwrite');t.objectStore('a').put(v,k);t.oncomplete=()=>r(true);t.onerror=t.onabort=()=>r(false)}catch(e){r(false)}})}
+async function aKeys(prefix){const db=await audioDb();if(!db)return[];return new Promise(r=>{try{const q=db.transaction('a').objectStore('a').getAllKeys(IDBKeyRange.bound(prefix,prefix+'￿'));q.onsuccess=()=>r(q.result||[]);q.onerror=()=>r([])}catch(e){r([])}})}
+async function aDeleteWhere(prefix,test){const db=await audioDb();if(!db)return;return new Promise(r=>{try{const t=db.transaction('a','readwrite');t.objectStore('a').openCursor(IDBKeyRange.bound(prefix,prefix+'￿')).onsuccess=e=>{const c=e.target.result;if(!c)return;if(!test||test(c.key))c.delete();c.continue()};t.oncomplete=t.onerror=()=>r()}catch(e){r()}})}
+
+/* 引擎池 */
+let pool=[], engineReady=false, reqId=0, engGen=0;
+const jobs=[];                    // 等待合成的句子
+function setEng(t,p){$('engStatus').textContent=t;if(p!=null)$('engBar').style.width=Math.round(p*100)+'%';const v=$('packStatus');if(v)v.textContent=t}
+function startEngine(id){
+  engGen++;const my=engGen;
+  pool.forEach(x=>{try{x.w.terminate()}catch(e){}});pool=[];
+  jobs.splice(0).forEach(j=>j.reject(new Error('switch')));
+  engineReady=false;clearMem();$('play').disabled=true;
+  setEng(`正在加载「${packOf(id).name}」……`,0);
+  let crashed=false;try{crashed=localStorage.getItem('tsx_pool_crash')==='1'}catch(e){}
+  const want=settings.turbo&&!crashed?2:1;
+  addWorker(id,my,false,()=>{
+    if(want>1){try{localStorage.setItem('tsx_pool_crash','1')}catch(e){}  // 第二个引擎若把页面撑崩，下次自动只用一个
+      addWorker(id,my,true,()=>{try{localStorage.removeItem('tsx_pool_crash')}catch(e){};setEng(`「${packOf(id).name}」已就绪 ✓（双引擎）`,1)},
+        ()=>{try{localStorage.removeItem('tsx_pool_crash')}catch(e){}})}
+  });
+}
+function addWorker(id,my,quiet,onReady,onFail){
+  let w;try{w=new Worker('tts/worker.js')}catch(e){setEng('这个浏览器无法启动语音引擎：'+e.message);return}
+  const ent={w,ready:false,job:null};pool.push(ent);
+  w.onmessage=e=>{if(my!==engGen)return;const d=e.data;
+    if(d.type==='status'){if(!quiet)setEng(d.text,d.progress)}
+    else if(d.type==='ready'){ent.ready=true;
+      if(!engineReady){engineReady=true;downloaded[id]=1;store.set('tsx_downloaded',downloaded);
+        setEng(`「${packOf(id).name}」已就绪 ✓`,1);$('play').disabled=false;renderPacks();if(book){refreshDone().then(()=>{mark(false);pump()})}}
+      onReady&&onReady();dispatch();if(book)pump()}
+    else if(d.type==='error'){if(quiet){pool.splice(pool.indexOf(ent),1);try{w.terminate()}catch(x){};onFail&&onFail()}else setEng('语音引擎出错：'+d.message)}
+    else if(d.type==='audio'||d.type==='audio-error'){const j=ent.job;ent.job=null;
+      if(j){d.type==='audio'?j.resolve({samples:d.samples,sr:d.sampleRate}):j.reject(new Error(d.message))}dispatch()}
+    else if(d.type==='deleted'){delete downloaded[d.pack];store.set('tsx_downloaded',downloaded);renderPacks()}};
+  w.onerror=()=>{if(quiet){const i=pool.indexOf(ent);if(i>=0)pool.splice(i,1);onFail&&onFail()}};
+  w.postMessage({type:'init',pack:id,quiet});
+}
+const readyCount=()=>pool.filter(x=>x.ready).length;
+function synthRaw(text,sid,front){return new Promise((resolve,reject)=>{const j={text,sid,resolve,reject};front?jobs.unshift(j):jobs.push(j);dispatch()})}
+function dispatch(){for(const x of pool){if(!jobs.length)return;if(x.ready&&!x.job){const j=jobs.shift();x.job=j;x.w.postMessage({type:'generate',id:++reqId,text:j.text,sid:j.sid,speed:1})}}}
+function toPcm(f){const o=new Int16Array(f.length);for(let i=0;i<f.length;i++){const s=Math.max(-1,Math.min(1,f[i]));o[i]=s<0?s*0x8000:s*0x7fff}return o}
+function wavUrl(pcm,sr){const n=pcm.length,h=new ArrayBuffer(44),v=new DataView(h);
+  const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+  return URL.createObjectURL(new Blob([h,pcm.buffer],{type:'audio/wav'}))}
+const speakable=t=>/[\p{L}\p{N}]/u.test(t);
+
+/* 句子（不渲染也能取任意章的句子） */
+const splitCache=new Map();
+function chSents(c){if(!splitCache.has(c)){const a=[];book.chapters[c].paras.forEach(p=>a.push(...splitSentences(p)));splitCache.set(c,a)}return splitCache.get(c)}
+function nextPos(c,s){s++;while(c<book.chapters.length&&s>=chSents(c).length){c++;s=0}return c<book.chapters.length?[c,s]:null}
+
+/* 状态：哪些句子已合成好（存在手机里） */
+let doneSet=new Set(), working=new Set(), doneSid=null, prepareTo=null;  // prepareTo = 准备到的 [章,句]
+async function refreshDone(){if(!book)return;const sid=curSid();doneSid=sid;const pre=pprefix(sid);
+  const ks=await aKeys(pre);if(sid!==curSid())return;doneSet=new Set(ks.map(k=>k.slice(pre.length)))}
+const posKey=(c,s)=>c+SEP+s;
+const isDone=(c,s)=>doneSet.has(posKey(c,s))||!speakable(chSents(c)[s]||'');
+function windowSize(){return isSlow()?60:12}
+function beyondTarget(c,s,n){if(prepareTo){const [pc,ps]=prepareTo;if(c<pc||(c===pc&&s<=ps))return false}return n>=windowSize()}
+
+function pump(){
+  if(!engineReady||!book||doneSid!==curSid())return;
+  let pos=[chIdx,sIdx],n=0;
+  if(sIdx>=chSents(chIdx).length)pos=nextPos(chIdx,sIdx-1);
+  while(pos){const [c,s]=pos;
+    if(beyondTarget(c,s,n))break;
+    const k=posKey(c,s);
+    if(!isDone(c,s)&&!working.has(k)){
+      if(jobs.length+pool.filter(x=>x.job).length>=Math.max(1,readyCount()))break;
+      startJob(c,s,false)}
+    n++;pos=nextPos(c,s)}
+  if(prepareTo&&!pos){prepareTo=null}
+  updatePrepUi();
+}
+function startJob(c,s,front){
+  const k=posKey(c,s),sid=curSid(),key=pkey(c,s,sid),gen=engGen;working.add(k);
+  const p=synthRaw(chSents(c)[s],sid,front).then(async r=>{
+    const pcm=toPcm(r.samples);const ok=await aPut(key,{pcm,sr:r.sr});
+    if(!ok)storageFull();
+    if(sid===curSid())doneSet.add(k);return {pcm,sr:r.sr};
+  }).finally(()=>{working.delete(k);if(gen===engGen){mark(false);pump()}});
+  inflightP.set(k,p);p.finally(()=>inflightP.delete(k)).catch(()=>{});
+  return p;
+}
+const inflightP=new Map();
+let fullWarned=false;
+function storageFull(){prepareTo=null;if(!fullWarned){fullWarned=true;$('info').textContent='手机存储空间不够，存不下更多合成好的声音了'}}
+/* 播放时取一句的声音 */
+let curUrl=null;
+function clearMem(){if(curUrl){URL.revokeObjectURL(curUrl);curUrl=null}}
+async function getAudio(c,s){
+  const text=chSents(c)[s];if(!speakable(text))return 'skip';
+  const k=posKey(c,s),sid=curSid();
+  let v=null;
+  if(doneSet.has(k))v=await aGet(pkey(c,s,sid));
+  if(!v){const p=inflightP.get(k)||startJob(c,s,true);try{v=await p}catch(e){return 'skip'}}
+  if(!v)return 'skip';
+  clearMem();curUrl=wavUrl(v.pcm,v.sr);return curUrl;
+}
+function bufferedAhead(){let pos=[chIdx,sIdx],n=0,chars=0;while(pos&&n<5000){const [c,s]=pos;if(!isDone(c,s))break;n++;chars+=(chSents(c)[s]||'').length;pos=nextPos(c,s)}return{n,min:chars/4.5/60/(settings.rate||1)}}
+function showBuf(){if(book&&engineReady)mark(false)}
+function clearCache(){/* 兼容旧调用 */}
+function trimCache(){}
+/* 读到后面后，清掉两章以前合成的声音，省空间 */
+function cleanupOld(){if(!book||chIdx<2)return;const pre=[book.key,settings.pack].join(SEP)+SEP;const limit=chIdx-1;
+  aDeleteWhere(pre,k=>{const parts=k.split(SEP);return +parts[3]<limit})}
+
+/* 提前合成 */
+function startPrepare(kind){
+  if(!book)return;
+  if(kind==='stop'){prepareTo=null;updatePrepUi();return}
+  let pos=[chIdx,sIdx],last=pos,chars=0;
+  const goalChars=kind==='ch'?Infinity:kind*60*4.5;
+  while(pos){const [c,s]=pos;if(kind==='ch'&&c!==chIdx)break;if(kind==='ch3'&&c>chIdx+2)break;
+    chars+=(chSents(c)[s]||'').length;last=pos;if(kind!=='ch'&&kind!=='ch3'&&chars>=goalChars)break;pos=nextPos(c,s)}
+  prepareTo=last;fullWarned=false;pump();
+}
+function updatePrepUi(){const el=$('prepState');if(!el||!book)return;const b=bufferedAhead();
+  el.textContent=(prepareTo?'正在提前合成…… ':'')+`从当前位置起已备好 ${b.n} 句，约 ${b.min.toFixed(b.min<10?1:0)} 分钟`+(prepareTo?'（请保持屏幕亮着、页面开着）':'')}
+
+/* ---------- 声音面板 ---------- */
+function renderPacks(){
+  const box=$('packList');if(!box)return;box.innerHTML='';
+  // 提前合成卡片
+  const prep=document.createElement('div');prep.className='pack cur';
+  prep.innerHTML=`<b>提前合成，听的时候不卡</b><small>趁不听的时候（比如充电时、睡前）让它先把后面的内容合成好，存在手机里，之后直接播放，不用边合成边读。合成时要保持屏幕亮着、这个页面开着。读过两章以前的声音会自动删掉省空间。</small><div class="acts" id="prepActs"></div><small id="prepState" style="margin-top:8px"></small>`;
+  box.appendChild(prep);
+  const pa=prep.querySelector('#prepActs');
+  [['本章剩下的','ch'],['30 分钟',30],['1 小时',60],['接下来 3 章','ch3'],['停止','stop']].forEach(([t,k])=>{const b=document.createElement('button');b.className='btn'+(k==='stop'?'':' pri');b.textContent=t;
+    b.onclick=()=>{if(!book){$('prepState').textContent='先打开一本书';return}startPrepare(k)};pa.appendChild(b)});
+  const tb=document.createElement('label');tb.style.cssText='display:flex;gap:8px;align-items:center;font-size:14px;margin-top:10px';
+  tb.innerHTML=`<input type="checkbox" ${settings.turbo?'checked':''}> 双引擎加速（合成快近一倍，多用约 500MB 内存；旧手机如果页面闪退，会自动改回单引擎）`;
+  tb.querySelector('input').onchange=e=>{settings.turbo=e.target.checked;store.set('tsx_settings',settings);stop();startEngine(settings.pack)};
+  prep.appendChild(tb);
+  updatePrepUi();
+  PACKS.forEach(p=>{const cur=p.id===settings.pack, d=document.createElement('div');d.className='pack'+(cur?' cur':'');
+    d.innerHTML=`<b>${p.name}</b><span class="tag ${p.tag[1]}">${p.tag[0]}</span><small>${p.desc}<br>下载约 ${p.mb}MB · ${downloaded[p.id]?'已在手机里':'还没下载'}</small>`;
+    const acts=document.createElement('div');acts.className='acts';
+    if(!cur){const b=document.createElement('button');b.className='btn pri';b.textContent=downloaded[p.id]?'用这个声音':'下载并使用';
+      b.onclick=()=>{stop();prepareTo=null;settings.pack=p.id;store.set('tsx_settings',settings);doneSet=new Set();doneSid=null;startEngine(p.id);renderPacks()};acts.appendChild(b);
+      if(downloaded[p.id]){const x=document.createElement('button');x.className='btn';x.textContent='删除，省空间';
+        x.onclick=()=>{pool[0]&&pool[0].w.postMessage({type:'delete',pack:p.id})};acts.appendChild(x)}}
+    else{const st=document.createElement('span');st.id='packStatus';st.style.cssText='font-size:13px;color:var(--mute);align-self:center';st.textContent=$('engStatus').textContent;acts.appendChild(st)}
+    d.appendChild(acts);
+    if(cur&&p.groups[0].list.length>1){const g=document.createElement('div');g.className='spk';
+      p.groups.forEach(gr=>{if(gr.t){const h=document.createElement('h4');h.textContent=gr.t;g.appendChild(h)}
+        gr.list.forEach(([sid,label])=>{const b=document.createElement('button');b.textContent=label;if(sid===curSid())b.className='on';
+          b.onclick=()=>{settings.sids[p.id]=sid;store.set('tsx_settings',settings);prepareTo=null;doneSet=new Set();doneSid=null;
+            g.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');audition(sid);if(book)refreshDone().then(()=>{mark(false);pump()})};g.appendChild(b)})});
+      d.appendChild(g)}
+    box.appendChild(d)});
+}
+let auditionGen=0;
+async function audition(sid){
+  if(!engineReady){setEng('声音还在加载，稍等再试听');return}
+  stop();const my=++auditionGen;setEng('正在合成试听……');
+  let r;try{r=await synthRaw('你好，我来给你读书。春眠不觉晓，处处闻啼鸟。',sid,true)}catch(e){return}
+  if(my!==auditionGen)return;
+  setEng(`「${packOf(settings.pack).name}」已就绪 ✓`);clearMem();curUrl=wavUrl(toPcm(r.samples),r.sr);au.src=curUrl;au.playbackRate=settings.rate;au.play().catch(()=>{});
+}
+
+/* ---------- 导入 ---------- */
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  try{book=/\.epub$/i.test(f.name)?await parseEpub(f):parseTxt(await decode(f),f.name.replace(/\.[^.]+$/,''));openBook()}
+  catch(err){$('info').textContent='打开失败：'+err.message}
+  e.target.value=''};
+$('pasteGo').onclick=()=>{const t=$('paste').value.trim();if(!t)return;book=parseTxt(t,'粘贴的文字');openBook();if(engineReady)play()};
+async function decode(f){const buf=await f.arrayBuffer();
+  try{return new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){}
+  try{return new TextDecoder('gb18030').decode(buf)}catch(e){return new TextDecoder().decode(buf)}}
+function parseTxt(text,title){
+  const lines=text.replace(/\r/g,'').split('\n').map(s=>s.trim()).filter(Boolean);
+  const head=/^(第[0-9零〇一二三四五六七八九十百千两]+[章节回卷集部篇]|chapter\s*\d+|序章|序言|楔子|前言|尾声|后记|番外)/i;
+  const chs=[];let cur={title:title,paras:[]};
+  lines.forEach(l=>{if(head.test(l)&&l.length<40){if(cur.paras.length)chs.push(cur);cur={title:l,paras:[]}}else cur.paras.push(l)});
+  if(cur.paras.length||!chs.length)chs.push(cur);
+  if(chs.length===1&&chs[0].paras.join('').length>6000){const all=chs[0].paras;chs.length=0;let c={title:'第 1 段',paras:[]},n=0;
+    all.forEach(p=>{c.paras.push(p);n+=p.length;if(n>3000){chs.push(c);c={title:`第 ${chs.length+1} 段`,paras:[]};n=0}});if(c.paras.length)chs.push(c)}
+  return{title,chapters:chs,key:title+'|'+text.length};
+}
+async function parseEpub(f){
+  if(!window.JSZip)throw new Error('EPUB 组件没加载上，请联网刷新后再试');
+  const zip=await JSZip.loadAsync(f),dp=new DOMParser();
+  const cont=dp.parseFromString(await zip.file('META-INF/container.xml').async('text'),'application/xml');
+  const opfPath=cont.querySelector('rootfile').getAttribute('full-path'),base=opfPath.replace(/[^/]*$/,'');
+  const opf=dp.parseFromString(await zip.file(opfPath).async('text'),'application/xml');
+  const title=(opf.getElementsByTagNameNS('*','title')[0]||{}).textContent||f.name.replace(/\.epub$/i,'');
+  const man={};[...opf.getElementsByTagNameNS('*','item')].forEach(i=>man[i.getAttribute('id')]=i.getAttribute('href'));
+  const chs=[];
+  for(const ref of opf.getElementsByTagNameNS('*','itemref')){
+    const href=man[ref.getAttribute('idref')];if(!href)continue;
+    const zf=zip.file(norm(base+decodeURIComponent(href)));if(!zf)continue;
+    const doc=dp.parseFromString(await zf.async('text'),'text/html');
+    doc.querySelectorAll('script,style,rt').forEach(n=>n.remove());
+    const blocks=[...doc.body.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote,div')].filter(n=>!n.querySelector('p,h1,h2,h3,h4,h5,h6,li,blockquote,div'));
+    const paras=blocks.map(n=>n.textContent.replace(/\s+/g,' ').trim()).filter(Boolean);
+    if(!paras.length)continue;
+    const h=doc.querySelector('h1,h2,h3,title');let t=h&&h.textContent.trim();
+    if(t&&paras[0]===t)paras.shift();
+    if(paras.join('').length<5)continue;
+    chs.push({title:t||`第 ${chs.length+1} 部分`,paras});
+  }
+  if(!chs.length)throw new Error('这本 EPUB 里没读到文字（可能是图片版或加密书）');
+  return{title,chapters:chs,key:title+'|'+chs.length+'|'+f.size};
+}
+function norm(p){const o=[];p.split('/').forEach(s=>{if(s==='..')o.pop();else if(s&&s!=='.')o.push(s)});return o.join('/')}
+
+/* ---------- 阅读视图 ---------- */
+function splitSentences(p){
+  const out=[];(p.match(/[^。！？!?；;…]+[。！？!?；;…]*[”’」』"）)]*|.+$/g)||[p]).forEach(s=>{
+    s=s.trim();if(!s)return;
+    while(s.length>90){let cut=Math.max(s.lastIndexOf('，',90),s.lastIndexOf(',',90),s.lastIndexOf('、',90));if(cut<30)cut=90;out.push(s.slice(0,cut+1));s=s.slice(cut+1)}
+    if(s)out.push(s)});return out}
+function openBook(){splitCache.clear();doneSet=new Set();doneSid=null;prepareTo=null;
+  $('welcome').hidden=true;$('reader').hidden=false;$('tocBtn').hidden=false;$('bookTitle').textContent=book.title;
+  const pos=store.get('tsx_pos_'+book.key,{ch:0,s:0});
+  renderChapter(Math.min(pos.ch,book.chapters.length-1),pos.s);
+}
+function renderChapter(i,startS=0){
+  clearCache();chIdx=i;const ch=book.chapters[i];sentences=[];
+  const r=$('reader');r.innerHTML='';const h=document.createElement('h2');h.className='ch';h.textContent=ch.title;r.appendChild(h);
+  ch.paras.forEach(p=>{const el=document.createElement('p');splitSentences(p).forEach(s=>{
+    const sp=document.createElement('span');sp.className='s';sp.textContent=s;const k=sentences.length;
+    sp.onclick=()=>{sIdx=k;play()};sentences.push(sp);el.appendChild(sp)});r.appendChild(el)});
+  const nav=document.createElement('div');nav.className='chnav';
+  nav.innerHTML=`<button class="btn" ${i?'':'disabled'} id="pc">上一章</button><button class="btn" ${i<book.chapters.length-1?'':'disabled'} id="nc">下一章</button>`;
+  r.appendChild(nav);$('pc').onclick=()=>gotoCh(i-1);$('nc').onclick=()=>gotoCh(i+1);
+  sIdx=Math.min(startS,Math.max(sentences.length-1,0));mark(true);save();if(engineReady)refreshDone().then(()=>{mark(false);pump()});
+}
+function gotoCh(i){const was=playing;stop();renderChapter(i,0);window.scrollTo(0,0);if(was)play()}
+function mark(scroll){sentences.forEach(s=>s.classList.remove('on'));const s=sentences[sIdx];if(!s)return;s.classList.add('on');
+  if(scroll&&!document.hidden)s.scrollIntoView({block:'center',behavior:'smooth'});
+  $('info').textContent=(engineReady?'':'声音加载中 · ')+`${book.chapters[chIdx].title} · ${sIdx+1}/${sentences.length} 句 · 第 ${chIdx+1}/${book.chapters.length} 章`+(sleepAt?` · ${sleepLabel()}`:'')+(engineReady&&book&&doneSid===curSid()?(b=>` · 已备好 ${b.min.toFixed(1)} 分钟`)(bufferedAhead()):'');
+  if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:book.chapters[chIdx].title,artist:book.title,album:'听书'})}catch(e){}}}
+function save(){if(book)store.set('tsx_pos_'+book.key,{ch:chIdx,s:sIdx})}
+
+/* ---------- 播放 ---------- */
+let playGen=0;
+async function play(){
+  if(!book)return;
+  if(!engineReady){$('info').textContent='声音还在加载，请稍等……';return}
+  if(doneSid!==curSid())await refreshDone();
+  playing=true;$('play').textContent='❚❚';const gen=++playGen;auditionGen++;
+  au.pause();
+  while(playing&&gen===playGen){
+    if(sIdx>=sentences.length){
+      if(chIdx<book.chapters.length-1){renderChapter(chIdx+1,0);window.scrollTo(0,0);cleanupOld();continue}
+      stop();$('info').textContent='全书读完了';return}
+    mark(true);save();pump();
+    if(!isDone(chIdx,sIdx))$('info').textContent='正在合成这一句……'+(isSlow()?'（这个声音合成慢，可以先在「声音」里点「提前合成」）':'');
+    const url=await getAudio(chIdx,sIdx);
+    if(gen!==playGen||!playing)return;
+    mark(false);
+    if(url&&url!=='skip'){
+      au.src=url;au.playbackRate=settings.rate;
+      try{await au.play()}catch(err){stop();$('info').textContent='点一下播放键开始';return}
+      const ok=await new Promise(res=>{au.onended=()=>res(true);au.onerror=()=>res(true);au.onpause=()=>{if(!au.ended)res(false)}});
+      if(!ok||gen!==playGen||!playing)return;
+    }
+    if(sleepAt&&Date.now()>=sleepAt){stop();clearSleep();return}
+    sIdx++;
+  }
+}
+function stop(){playing=false;playGen++;au.pause();$('play').textContent='▶'}
+$('play').disabled=true;
+$('play').onclick=()=>playing?stop():play();
+function jump(d){sIdx=Math.min(sentences.length-1,Math.max(0,sIdx+d));if(playing)play();else{mark(true);pump()}save()}
+$('prev').onclick=()=>jump(-1);$('next').onclick=()=>jump(1);
+$('rate').oninput=()=>{settings.rate=+$('rate').value;au.playbackRate=settings.rate;showRate();store.set('tsx_settings',settings)};
+function showRate(){$('rateV').textContent=(+settings.rate).toFixed(2).replace(/0$/,'')+'×'}
+if('mediaSession' in navigator){try{
+  navigator.mediaSession.setActionHandler('play',()=>play());
+  navigator.mediaSession.setActionHandler('pause',()=>stop());
+  navigator.mediaSession.setActionHandler('nexttrack',()=>jump(1));
+  navigator.mediaSession.setActionHandler('previoustrack',()=>jump(-1));
+}catch(e){}}
+
+/* ---------- 面板 ---------- */
+function openSheet(id){$(id).hidden=false}
+document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s||e.target.hasAttribute('data-close'))s.hidden=true}));
+$('voiceBtn').onclick=()=>{renderPacks();openSheet('voiceSheet')};
+$('tocBtn').onclick=()=>{const t=$('toc');t.innerHTML='';book.chapters.forEach((c,i)=>{const a=document.createElement('a');a.href='#';a.textContent=c.title;if(i===chIdx)a.className='cur';
+  a.onclick=e=>{e.preventDefault();$('tocSheet').hidden=true;gotoCh(i)};t.appendChild(a)});openSheet('tocSheet');setTimeout(()=>{const c=t.querySelector('.cur');c&&c.scrollIntoView({block:'center'})},50)};
+$('sleep').onclick=()=>{const l=$('sleepList');l.innerHTML='';[[0,'不定时'],[15,'15 分钟'],[30,'30 分钟'],[45,'45 分钟'],[60,'60 分钟'],[90,'90 分钟']].forEach(([m,t])=>{
+  const b=document.createElement('label');b.innerHTML=`<input type="radio" name="sl" ${(!m&&!sleepAt)?'checked':''}><span>${t}</span>`;
+  b.querySelector('input').onchange=()=>{clearSleep();if(m){sleepAt=Date.now()+m*60000;sleepTimer=setInterval(()=>sentences.length&&mark(false),30000)}$('sleepSheet').hidden=true;sentences.length&&mark(false)};l.appendChild(b)});openSheet('sleepSheet')};
+function clearSleep(){sleepAt=null;clearInterval(sleepTimer)}
+function sleepLabel(){return `${Math.max(0,Math.ceil((sleepAt-Date.now())/60000))} 分钟后停`}
+
+startEngine(settings.pack);
+</script>
+</body>
+</html>
